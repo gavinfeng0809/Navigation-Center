@@ -2162,8 +2162,8 @@ class Handler(BaseHTTPRequestHandler):
             rel = "notices.html"
         else:
             rel = path.lstrip("/")
-        if rel.endswith("favicon.ico"):
-            return self._send(204, b"", "image/x-icon")
+        # 以前这里对 favicon 直接回 204 空响应（省得 404 刷日志），
+        # 结果浏览器标签页一直没有图标。现在 public/ 下有真文件，走正常静态流程。
         full = os.path.normpath(os.path.join(PUBLIC_DIR, rel))
         if not full.startswith(PUBLIC_DIR) or not os.path.isfile(full):
             return self._err(404, "文件不存在")

@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="重要通知中心">
+  <rect width="32" height="32" rx="7" fill="#1e3a8a"/>
+  <path d="M16 5.4c-3.9 0-7 3.2-7 7.1 0 4.7-1.5 7.6-2.7 9.4-.3.4 0 .9.5.9h18.4c.5 0 .8-.5.5-.9-1.2-1.8-2.7-4.7-2.7-9.4 0-3.9-3.1-7.1-7-7.1z" fill="#ffffff"/>
+  <circle cx="16" cy="25.8" r="2.5" fill="#ffffff"/>
+</svg>

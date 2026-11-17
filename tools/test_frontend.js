@@ -1004,6 +1004,34 @@ const ITEMS = [
   ok('菜单样式复用 common.css 的 .ctxmenu（两页共用）',
      /\.ctxmenu\{/.test(COMMON_CSS) && /\.ctxmenu \.ctxname\{/.test(COMMON_CSS));
 
+  head('[30] 标签页图标（favicon）');
+
+  /* 以前服务端对 /favicon.ico 直接回 204 空响应，浏览器标签页一直没有图标。 */
+  const fs = require('fs');
+  const srvSrc = fs.readFileSync(path.join(__dirname, '..', 'server.py'), 'utf8');
+  ok('服务端不再对 favicon 回空响应',
+     !srvSrc.includes('if rel.endswith("favicon.ico"):') &&
+     !/_send\(204, b"", "image\/x-icon"\)/.test(srvSrc));
+  ok('导航中心引用了 SVG 图标',
+     /<link rel="icon" type="image\/svg\+xml" href="\/favicon\.svg">/.test(PORTAL_HTML));
+  ok('通知中心用了**不同**的图标（两个标签页可区分）',
+     /href="\/favicon-notices\.svg"/.test(NOTICES_HTML) &&
+     !/href="\/favicon\.svg"/.test(NOTICES_HTML));
+  ok('两页都带 .ico 兜底与 apple-touch-icon',
+     (PORTAL_HTML + NOTICES_HTML).match(/rel="alternate icon" href="\/favicon\.ico"/g).length === 2 &&
+     (PORTAL_HTML + NOTICES_HTML).match(/apple-touch-icon/g).length === 2);
+
+  // 图标文件本身：存在、非空、格式头正确
+  const ico = fs.readFileSync(path.join(__dirname, '..', 'public', 'favicon.ico'));
+  ok('favicon.ico 是合法 ICO 容器',
+     ico.slice(0, 4).equals(Buffer.from([0, 0, 1, 0])) &&
+     ico.readUInt16LE(4) === 2, 'entries=' + ico.readUInt16LE(4));
+  const svg = fs.readFileSync(path.join(__dirname, '..', 'public', 'favicon.svg'), 'utf8');
+  const svgN = fs.readFileSync(path.join(__dirname, '..', 'public', 'favicon-notices.svg'), 'utf8');
+  ok('两个 SVG 都带 viewBox 和品牌底色',
+     /viewBox="0 0 32 32"/.test(svg) && /viewBox="0 0 32 32"/.test(svgN) &&
+     svg.includes('#1e3a8a') && svgN.includes('#1e3a8a'));
+
   console.log('\n' + '='.repeat(58));
   if (fail) {
     console.log('\x1b[31m失败 ' + fail + ' / ' + (pass + fail) + ' 项\x1b[0m');
