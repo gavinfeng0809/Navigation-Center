@@ -647,6 +647,9 @@ var POLISH_NOISE = ['目前', '后续', '相关', '注意', '注意事项', '事
                     '情况', '问题', '大家', '谢谢', '如下', '以下', '关于', '重要通知', '重要'];
 
 function polishKeywords(text, title) {
+  /* 图片语法里的路径/文件名会被「英文代号」规则当成关键字（wecom、png…），
+     打分前先抹掉；正文本身不动。 */
+  text = String(text || '').replace(/!\[[^\]]*\]\([^)]*\)/g, ' ');
   var titleLine = (title || '').split('\n')[0];
   var score = {};
   function tally(w, weight, titleBoost) {
@@ -706,11 +709,15 @@ var POLISH_TITLE_CLOSING = /^\s*(?:Best\s+Regards|Regards|Thanks|Thank\s+you|BR|
 var POLISH_TITLE_SIGN = /(This communication may contain|保密声明|版权声明|Confidential)/i;
 
 var POLISH_TITLE_SIGN_SHORT = /(@example-corp|400 700 2800)/i;   // 只在短行里算签名
+/* 纯 markdown 图片行不能当标题（否则「只发一张图」的消息标题会变成 ![](url)） */
+var POLISH_IMG_LINE = /^!\[[^\]]*\]\([^)]*\)$/;
+
 var POLISH_MAILHDR = /^\s*(?:From|Sent|To|Cc|Bcc|Subject|发件人|发送时间|收件人|抄送|主题)\s*[:：]\s*\S/i;
 
 function isTitleJunk(line) {
   var t = (line || '').trim();
   if (!t) return true;
+  if (POLISH_IMG_LINE.test(t)) return true;
   if (POLISH_TITLE_LABEL.test(t) || POLISH_TITLE_GREET.test(t) || POLISH_TITLE_CLOSING.test(t) ||
       POLISH_TITLE_SIGN.test(t) || (t.length <= 40 && POLISH_TITLE_SIGN_SHORT.test(t)) ||
       POLISH_MAILHDR.test(t)) return true;

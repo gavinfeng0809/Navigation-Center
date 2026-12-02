@@ -156,13 +156,13 @@ function isImageUrl(u) {
    已生成好的标签先抽出来占位，避免被「裸网址」那一趟二次包裹。 */
 function linkify(text) {
   var s = esc(text);
-  s = s.replace(/!\[([^\]]*)\]\((\/uploads\/[^\s"'<>)]+|https?:\/\/[^\s"'<>)]+)\)/g,
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s"'<>]+)\)/g,
     function (m, alt, url) {
       var nm = alt || url.split('/').pop();
       return '<a class="thumb inline" href="' + url + '" target="_blank" rel="noopener">' +
         '<img src="' + url + '" alt="' + nm + '" loading="lazy"></a>';
     });
-  s = s.replace(/\[([^\]!][^\]]*)\]\((\/uploads\/[^\s"'<>)]+|https?:\/\/[^\s"'<>)]+)\)/g,
+  s = s.replace(/\[([^\]!][^\]]*)\]\(([^)\s"'<>]+)\)/g,
     function (m, t, url) {
       return '<a href="' + url + '" target="_blank" rel="noopener">' + t + '</a>';
     });
@@ -181,7 +181,17 @@ function linkify(text) {
 function renderAttachList(list) {
   if (!list || !list.length) return '';
   return list.map(function (a) {
-    if (typeof a === 'string') return '<span class="tag">' + esc(a) + '</span>';
+    /* 历史脏数据：附件被存成 Python 字典的字符串表示，
+       形如 "{'name': '图片1.png', 'url': '/wecom-media/x.png'}"。
+       以前只当纯文本标签渲染，图就彻底看不见了 —— 这里尽力救回来。 */
+    if (typeof a === 'string') {
+      if (/'url'\s*:/.test(a)) {
+        var mu = /'url'\s*:\s*'([^']+)'/.exec(a);
+        var mn = /'name'\s*:\s*'([^']+)'/.exec(a);
+        if (mu) a = { name: mn ? mn[1] : '', url: mu[1] };
+      }
+      if (typeof a === 'string') return '<span class="tag">' + esc(a) + '</span>';
+    }
     var url = a.url || '', name = a.name || url || '附件';
     if (!url) return '<span class="tag">' + esc(name) + '</span>';
     if (isImageUrl(url)) {

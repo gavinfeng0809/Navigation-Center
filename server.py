@@ -757,6 +757,43 @@ def derive_title(content: str, limit: int = 60) -> str:
     return "（无标题通知）"
 
 
+def normalize_attachments(raw) -> list:
+    """附件归一化成 [{name,url}] 或纯文件名字符串。
+
+    历史上出现过把 {name,url} 存成 **Python 字典字符串** 的情况，形如：
+        "{'name': '图片1.png', 'url': '/wecom-media/x.png'}"
+    这种数据前端只当纯文本标签渲染，图片永远显示不出来。
+    这里尽力救回成真正的对象；实在认不出来的，保留成文件名字符串。
+    """
+    if isinstance(raw, str):
+        raw = parse_tags(raw)
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for a in raw:
+        if isinstance(a, dict):
+            url = str(a.get("url") or "").strip()
+            name = str(a.get("name") or "").strip()
+            if url:
+                out.append({"name": name or url.rsplit("/", 1)[-1], "url": url})
+            elif name:
+                out.append(name)
+            continue
+        if not isinstance(a, str):
+            continue
+        t = a.strip()
+        if not t:
+            continue
+        m = re.search(r"""['"]url['"]\s*:\s*['"]([^'"]+)['"]""", t)
+        if m:
+            nm = re.search(r"""['"]name['"]\s*:\s*['"]([^'"]+)['"]""", t)
+            out.append({"name": nm.group(1) if nm else m.group(1).rsplit("/", 1)[-1],
+                        "url": m.group(1)})
+        else:
+            out.append(t)
+    return out
+
+
 def build_notice_row(data: dict) -> dict:
     """把任意来源的 dict 归一化成 notices 表字段。"""
     title = clean_text(data.get("title") or data.get("标题") or data.get("subject") or "")
@@ -775,11 +812,8 @@ def build_notice_row(data: dict) -> dict:
     if not published_at:
         published_at = received_at
     tags = parse_tags(data.get("tags") or data.get("标签") or data.get("tag"))
-    attachments = data.get("attachments") or data.get("附件") or []
-    if isinstance(attachments, str):
-        attachments = parse_tags(attachments)
-    if not isinstance(attachments, list):
-        attachments = []
+    attachments = normalize_attachments(
+        data.get("attachments") or data.get("附件") or [])
     ext_id = clean_text(data.get("ext_id") or data.get("外部ID") or "")
     sender = clean_text(data.get("sender") or data.get("发件人") or data.get("sender_addr") or "")
     if not ext_id:

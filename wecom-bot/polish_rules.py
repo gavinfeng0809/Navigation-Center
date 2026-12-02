@@ -75,6 +75,9 @@ POLISH_TITLE_CLOSING = re.compile(
 )
 POLISH_TITLE_SIGN = re.compile(r"(This communication may contain|保密声明|版权声明|Confidential)", re.I)
 POLISH_TITLE_SIGN_SHORT = re.compile(r"(@example-corp|400 700 2800)", re.I)   # 只在短行里算签名
+# 纯 markdown 图片行不能当标题（否则「只发一张图」的消息标题会变成 ![](url)）
+POLISH_IMG_LINE = re.compile(r"^!\[[^\]]*\]\([^)]*\)$")
+
 POLISH_MAILHDR = re.compile(
     r"^\s*(?:From|Sent|To|Cc|Bcc|Subject|发件人|发送时间|收件人|抄送|主题)\s*[:：]\s*\S", re.I
 )
@@ -92,6 +95,9 @@ _UPPER2 = re.compile(r"[A-Z]{2,}")
 def polish_keywords(text: str, title: str) -> list:
     """抽出最多 5 个关键字。与 JS 版逐行对应（含 -1 排序这种怪癖，为的是输出一致）。"""
     text = text or ""
+    # 图片语法里的路径/文件名会被「英文代号」规则当成关键字（wecom、png…），
+    # 打分前先抹掉；正文本身不动。
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
     title_line = (title or "").split("\n")[0]
     score = {}
 
@@ -156,6 +162,8 @@ def polish_keywords(text: str, title: str) -> list:
 def is_title_junk(line: str) -> bool:
     t = (line or "").strip()
     if not t:
+        return True
+    if POLISH_IMG_LINE.match(t):
         return True
     if (POLISH_TITLE_LABEL.match(t) or POLISH_TITLE_GREET.match(t)
             or POLISH_TITLE_CLOSING.match(t) or POLISH_TITLE_SIGN.search(t)

@@ -190,6 +190,10 @@ MENTION_RE = re.compile(r"^\s*@[^\s@]{1,40}\s*")
 # 被动回复（stream.content）的官方上限：20480 字节 utf8，超了整帧被拒
 STREAM_CONTENT_LIMIT = 20480
 
+# 图文混排里给图片留的位置标记；落盘拿到地址后替换成 markdown 图片。
+# 用 \x00 包起来，正常正文不会出现这种字符。
+IMG_MARK = "\u0000IMG%d\u0000"
+
 # 定期在日志里报一次「我还活着」。
 # 用途只有一个：把「采集器挂了」和「没人 @ 机器人」区分开。
 # 企微只在**被 @** 时才推消息，所以「日志安静」既可能是故障、也可能只是没人 @ ——
@@ -236,12 +240,20 @@ MARKER_RE = re.compile(
 )
 
 
+# 纯 markdown 图片行（![...](...)）不能当标题 —— 否则「只发了一张图」的消息
+# 标题会变成 ![](/wecom-media/xxx.png) 这种字符串。
+IMG_LINE_RE = re.compile(r"^!\[[^\]]*\]\([^)]*\)$")
+
+
 def derive_title(content: str) -> str:
     lines = []
     for raw in (content or "").splitlines():
         s = raw.strip().strip("#").strip()
-        if s:
-            lines.append(s)
+        if not s:
+            continue
+        if IMG_LINE_RE.match(s):
+            continue                      # 图片行跳过
+        lines.append(s)
     if not lines:
         return "(无标题)"
     if MARKER_RE.match(lines[0]) and len(lines) > 1:
@@ -378,28 +390,38 @@ def extract_content(body: dict) -> tuple[str, list]:
 
     if msgtype in ("image", "file", "video"):
         media = body.get(msgtype, {}) or {}
-        if media.get("url"):
-            return "", [{"url": media["url"], "aeskey": media.get("aeskey", "")}]
-        return "", []
+        if not media.get("url"):
+            return "", []
+        item = {"url": media["url"], "aeskey": media.get("aeskey", "")}
+        # 单发的图片让它在正文里显示；文件/视频只做附件
+        return (IMG_MARK % 0 if msgtype == "image" else ""), [item]
 
     if msgtype == "mixed":
-        texts, images = [], []
+        # 图片要在正文里**原地显示**，所以这里沿途插占位标记，
+        # 等落盘拿到 /wecom-media/ 地址后，再把标记换成 markdown 图片。
+        parts, images = [], []
         for it in (body.get("mixed", {}) or {}).get("msg_item", []) or []:
             t = it.get("msgtype")
             if t == "text":
-                texts.append((it.get("text", {}) or {}).get("content", "") or "")
+                c = (it.get("text", {}) or {}).get("content", "") or ""
+                if c.strip():
+                    parts.append(c)
             elif t == "voice":
                 # 混排里的语音同样是转写文字
-                texts.append(((it.get("voice", {}) or {}).get("content", "") or "").strip())
+                c = ((it.get("voice", {}) or {}).get("content", "") or "").strip()
+                if c:
+                    parts.append(c)
             elif t == "image":
                 img = it.get("image", {}) or {}
                 if img.get("url"):
+                    parts.append(IMG_MARK % len(images))
                     images.append({"url": img["url"], "aeskey": img.get("aeskey", "")})
             elif t in ("file", "video"):
+                # 文件和视频没法用 <img> 显示，只挂附件，不进正文
                 m = it.get(t, {}) or {}
                 if m.get("url"):
                     images.append({"url": m["url"], "aeskey": m.get("aeskey", "")})
-        return "\n".join(x for x in texts if x), images
+        return "\n".join(parts), images
 
     return "", []
 
@@ -515,25 +537,54 @@ class Collector:
 
     # ---------- 图片落盘 ----------
     async def save_images(self, body: dict, images: list) -> list:
-        if not images or not self.cfg.download_media:
+        """下载图片到 public/wecom-media/。
+
+        返回的列表**与入参等长、按下标对应**：成功的是 {name,url}，失败的是 None。
+        这一点很关键 —— 正文里的图片标记是按图片序号插的，如果这里把失败的
+        直接跳过，后面替换标记时下标就会整体错位，图和位置对不上。
+        """
+        if not images:
             return []
+        slots = [None] * len(images)
+        if not self.cfg.download_media:
+            return slots
         os.makedirs(self.cfg.media_dir, exist_ok=True)
         msgid = re.sub(r"[^A-Za-z0-9_-]", "", body.get("msgid", ""))[:40] or "msg"
-        out = []
-        for i, img in enumerate(images, 1):
+        for i, img in enumerate(images):
             try:
                 data, filename = await self.client.download_file(img["url"], img.get("aeskey") or None)
                 ext = os.path.splitext(filename or "")[1].lower() or ".jpg"
                 if ext not in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp"):
                     ext = ".jpg"
-                name = f"{msgid}-{i}{ext}"
+                name = f"{msgid}-{i + 1}{ext}"
                 with open(os.path.join(self.cfg.media_dir, name), "wb") as f:
                     f.write(data)
-                out.append({"name": f"图片{i}{ext}", "url": f"{self.cfg.media_url_prefix}/{name}"})
+                slots[i] = {"name": f"图片{i + 1}{ext}",
+                            "url": f"{self.cfg.media_url_prefix}/{name}"}
                 log(f"  🖼  图片已存 {name}（{len(data)} bytes）")
             except Exception as e:
-                log(f"  ⚠️  图片 {i} 下载失败（不影响正文归档）：{e}")
-        return out
+                log(f"  ⚠️  图片 {i + 1} 下载失败（不影响正文归档）：{e}")
+        return slots
+
+    def inline_images(self, text: str, slots: list) -> str:
+        """把正文里的图片位置标记换成 markdown 图片语法。
+
+        落盘失败的那张直接删掉标记（宁可少张图，也不留一行 \x00IMG1\x00 的乱码）。
+        markdown 图片由前端的 linkify() 渲染成 <img>，所以这里只拼语法。
+        """
+        if not text or not slots:
+            return text
+
+        def _sub(m):
+            i = int(m.group(1))
+            if 0 <= i < len(slots) and slots[i]:
+                return "![%s](%s)" % (slots[i]["name"], slots[i]["url"])
+            return ""
+
+        out = re.sub(r"\u0000IMG(\d+)\u0000", _sub, text)
+        # 清掉替换后留下的空行（图片落盘失败时会留下）
+        lines = [ln for ln in out.split("\n") if ln.strip()]
+        return "\n".join(lines).strip()
 
     # ---------- 回执 ----------
     async def reply(self, frame: dict, content: str) -> None:
@@ -649,7 +700,10 @@ class Collector:
                 f"如果这确实是通知，把关键词写进正文后再 @我一下。")
             return
 
-        attachments = await self.save_images(body, images)
+        slots = await self.save_images(body, images)
+        attachments = [x for x in slots if x]
+        # 图片放到正文里它原本的位置上（附件列表里仍然保留一份，方便单独下载）
+        text = self.inline_images(text, slots)
         item = build_item(self.cfg, body, text, attachments)
 
         log(f"📥 收到 @ 消息 {msgid}（{chattype}，来源 {item['source_name']}，"

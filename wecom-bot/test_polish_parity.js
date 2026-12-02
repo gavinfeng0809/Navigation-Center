@@ -92,6 +92,17 @@ Gavin` },
 
   { name: '只有一行', text: '重要通知 ：测试' },
 
+  { name: '正文内嵌图片（企微图文混排）', text:
+`【重要通知】线路割接现场照片
+
+割接前链路状态如下：
+
+![](/wecom-media/abc123-1.png)
+
+割接完成后恢复正常，特此报备。
+
+![](/wecom-media/abc123-2.png)` },
+
   { name: '含 markdown 与链接', text:
 `重要通知：CSE 排班系统维护
 

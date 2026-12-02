@@ -112,6 +112,8 @@ async def main() -> int:
     # 静态一致性对拍（不需要连 mock，放在这里是因为要先 import wecom_bot）
     print("[静态] 规则与截断的一致性对拍")
     check_title_truncation_parity(wecom_bot)
+    print("[静态] 正文内嵌图片")
+    check_inline_images(wecom_bot)
     print("-" * 72)
 
     collector_task = asyncio.ensure_future(wecom_bot.Collector(
@@ -143,6 +145,12 @@ async def main() -> int:
     print("-" * 72)
     check("文本通知已入库", "mock-msgid-notice-0001" in by_ext)
     check("图文混排已入库", "mock-msgid-mixed-0002" in by_ext)
+    if "mock-msgid-mixed-0002" in by_ext:
+        _conn3 = sqlite3.connect(DB)
+        _mc = _conn3.execute("SELECT content FROM notices WHERE ext_id=?",
+                             ("mock-msgid-mixed-0002",)).fetchone()[0]
+        _conn3.close()
+        check("入库正文里没有残留的图片标记", "\u0000IMG" not in _mc, repr(_mc[-60:]))
     check("引用归档已入库", "mock-msgid-quote-0003" in by_ext)
     check("语音消息已入库（用文字转写当正文）", "mock-msgid-voice-0004" in by_ext)
     # 上线第一天同事就真发了这条，被误当成「重要通知」归档了。
@@ -262,6 +270,44 @@ async def main() -> int:
         return 1
     print("✅ 端到端联调全部通过")
     return 0
+
+
+def check_inline_images(wb) -> None:
+    """图片在正文里的位置逻辑（纯函数，不联网）。
+
+    e2e 里 mock 的图片地址是故意不可达的，只能覆盖「下载失败」分支；
+    真正「图片成功插进正文」这条正向路径靠这里直接调函数来验。
+    """
+    body = {"msgtype": "mixed", "mixed": {"msg_item": [
+        {"msgtype": "text", "text": {"content": "@通知归档助手 【重要通知】线路割接"}},
+        {"msgtype": "image", "image": {"url": "https://x/1.png", "aeskey": "k"}},
+        {"msgtype": "text", "text": {"content": "割接后现场照片"}},
+        {"msgtype": "image", "image": {"url": "https://x/2.png", "aeskey": "k"}},
+    ]}}
+    text, imgs = wb.extract_content(body)
+    check("图文混排解析出 2 张图", len(imgs) == 2, str(len(imgs)))
+    check("正文里留下 2 个位置标记", text.count("\u0000IMG") == 2, repr(text[:60]))
+
+    class _C:
+        cfg = type("C", (), {})()
+    c = _C()
+    c.inline_images = wb.Collector.inline_images.__get__(c)
+    slots = [{"name": "图片1.png", "url": "/wecom-media/a-1.png"},
+             {"name": "图片2.png", "url": "/wecom-media/a-2.png"}]
+    got = c.inline_images(wb.strip_mention(text, "通知归档助手"), slots)
+    check("图片按原位置插进正文",
+          got.index("![图片1.png]") < got.index("割接后现场照片") < got.index("![图片2.png]"),
+          got.replace("\n", " | ")[:110])
+    check("图片地址是 /wecom-media/（前端能渲染的站内路径）",
+          "/wecom-media/a-1.png" in got and "/wecom-media/a-2.png" in got)
+    check("替换后不残留任何标记", "\u0000IMG" not in got)
+
+    got2 = c.inline_images(wb.strip_mention(text, "通知归档助手"), [slots[0], None])
+    check("图片下载失败时不残留乱码标记", "\u0000IMG" not in got2 and "图片1.png" in got2,
+          got2.replace("\n", " | ")[:110])
+    check("只发图片时标题不会变成 ![](url)",
+          "![" not in wb.derive_title("![](/wecom-media/a.png)"),
+          wb.derive_title("![](/wecom-media/a.png)"))
 
 
 def check_title_truncation_parity(wb) -> None:

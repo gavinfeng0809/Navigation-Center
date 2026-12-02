@@ -143,6 +143,35 @@ function checkRendered(ctx, label, expect){
 console.log('=== 两页真实加载 + 渲染测试 ===');
 const a=runPage('index.html','导航中心 /');
 const b=runPage('notices.html','通知中心 /notices');
+
+  /* ---- 正文内嵌图片（linkify）----
+     linkify 在 common.js 里，只有本文件真的执行过 common.js 并拿到 window.NH。 */
+  let okC = true;
+  function ck(name, cond, extra){
+    if(cond){ console.log('  ✓ ' + name); }
+    else { okC=false; console.log('  ✗ ' + name + '  ' + (extra===undefined?'':extra)); }
+  }
+  if (b && b.sandbox && b.sandbox.window && b.sandbox.window.NH) {
+    const NH = b.sandbox.window.NH;
+    console.log('\n=== 正文内嵌图片 ===');
+    ck('/wecom-media/ 图片渲染成 img',
+       NH.linkify('![图](/wecom-media/abc-1.png)').includes('<img'),
+       NH.linkify('![图](/wecom-media/abc-1.png)').slice(0,80));
+    ck('仍兼容 /uploads/ 与 http(s)',
+       NH.linkify('![图](/uploads/a.png)').includes('<img') &&
+       NH.linkify('![](https://ex.com/a.png)').includes('<img'));
+    ck('正文图片带 inline 样式（整宽显示）',
+       NH.linkify('![图](/wecom-media/a.png)').includes('class="thumb inline"'));
+    ck('普通文本链接仍渲染成 a',
+       NH.linkify('[说明](/wecom-media/f.pdf)').includes('<a href="/wecom-media/f.pdf"'));
+    ck('纯文本不产生 img', !NH.linkify('没有图片的正文').includes('<img'));
+    ck('脏附件数据救回成缩略图',
+       NH.renderAttachList(["{'name': '图片1.png', 'url': '/wecom-media/x-1.png'}"]).includes('<img'));
+    ck('纯文件名附件仍是标签',
+       NH.renderAttachList(['报告.docx']).includes('class="tag"'));
+  } else {
+    okC = false; console.log('  ✗ 拿不到 window.NH，无法验证 linkify');
+  }
 let okA=true, okB=true;
 if(!a||!b){
   okA=!!a; okB=!!b;
@@ -156,7 +185,7 @@ if(!a||!b){
     .then(r=>{ okA=r; return checkRendered(b,'通知中心 /notices',[{id:'app', min:0}]); })
     .then(r=>{ okB=r; })
     .then(()=>{
-      const all=okA&&okB;
+      const all=okA&&okB&&okC;
       console.log(all ? '\n全部通过 ✓' : '\n有失败 ✗');
       process.exit(all?0:1);
     });
